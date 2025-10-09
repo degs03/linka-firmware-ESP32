@@ -1,0 +1,27 @@
+{
+  "name": "ESP32 with PMS7003",
+  "version": "1.0.0",
+  "description": "Firmware for ESP32 that reads data from PMS7003 sensor and sends it to an API",
+  "created": "2025-10-08",
+  "hardware": {
+    "platform": "ESP32",
+    "sensor": "PMS7003"
+  },
+  "connectivity": {
+    "wifi": true,
+    "api": "https://api.airelib.re/api/v1/measurements"
+  },
+  "features": [
+    "Captive Portal for WiFi Configuration",
+    "PM1.0, PM2.5, and PM10 readings",
+    "API Integration"
+  ],
+  "pins": {
+    "PMS7003_RX": 16,
+    "PMS7003_TX": 17
+  },
+  "timing": {
+    "warmup_period": "30 seconds",
+    "report_period": "120 seconds"
+  }
+}
