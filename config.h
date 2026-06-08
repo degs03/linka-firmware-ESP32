@@ -11,9 +11,18 @@
 extern char API_URL[128];
 extern char API_KEY[64];
 
+// Second backend (user-owned). Loaded from config.json via the captive portal.
+// Defaults are empty: when API_URL_LOCAL is empty, sending to it is skipped.
+extern char API_URL_LOCAL[128];
+extern char API_KEY_LOCAL[64];
+
 // PMS7003 pin configuration
 #define PMS_RX_PIN 17 // GPIO pin connected to PMS7003 TX
 #define PMS_TX_PIN 16 // GPIO pin connected to PMS7003 RX
+
+// GUVA-S12D UV sensor pin configuration
+#define GUVA_PIN 34          // ADC1 channel, safe with WiFi active
+#define UV_CAL_FACTOR 1.0f   // Calibration multiplier for this GUVA module
 
 // Sensor timing
 #define WARM_UP_PERIOD 30000 // Warm-up period in milliseconds (30 seconds)

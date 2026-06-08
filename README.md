@@ -1,4 +1,4 @@
-# LINKA ESP32 Firmware with PMS7003
+# LINKA ESP32 Firmware with PMS7003 + GUVA-S12D
 
 ESP32 firmware for AireLibre.
 It implements a captive portal with SPIFFS for WiFi and sensor configuration.
@@ -6,6 +6,8 @@ It implements a captive portal with SPIFFS for WiFi and sensor configuration.
 ## Features
 
 - PMS7003 sensor integration for PM1.0, PM2.5, and PM10 readings
+- GUVA-S12D analog UV sensor integration (UV index)
+- Dual backend reporting: AireLibre (PM only) and an optional user-owned backend (PM + UV)
 - Captive portal for WiFi and sensor configuration
 - Configuration stored in SPIFFS
 - Automatic WiFi reconnection with fallback to AP mode
@@ -39,6 +41,8 @@ It implements a captive portal with SPIFFS for WiFi and sensor configuration.
 4. You'll see a configuration form with pre-loaded values for:
    - API URL (https://api.airelib.re/api/v1/measurements)
    - API Key -> Your api Key
+   - Local Backend API URL -> Your own backend (optional; leave empty to disable)
+   - Local Backend API Key -> Your own backend key
    - Latitude 
    - Longitude 
    - Description 
@@ -56,6 +60,21 @@ It implements a captive portal with SPIFFS for WiFi and sensor configuration.
 
 - PMS7003 TX -> ESP32 GPIO17
 - PMS7003 RX -> ESP32 GPIO16
+- PMS7003 VCC -> 5V, GND -> GND
+- GUVA-S12D SIG -> ESP32 GPIO34 (ADC1, safe with WiFi active)
+- GUVA-S12D VCC -> 3.3V, GND -> GND
+
+## Backends
+
+The firmware sends each measurement to up to two backends every report period:
+
+- **AireLibre** (`API_URL` / `API_KEY`): particulate matter only (`pm1dot0`, `pm2dot5`,
+  `pm10`). AireLibre's schema has no UV field, so UV is not sent here.
+- **User-owned backend** (`API_URL_LOCAL` / `API_KEY_LOCAL`): the same PM data plus a `uv`
+  field with the UV index. If `API_URL_LOCAL` is empty, this send is skipped.
+
+Both payloads are JSON arrays (`[ { ... } ]`) sent with the `X-API-Key` header. Measurements
+are only sent when a valid NTP time is available.
 
 ## Debugging
 

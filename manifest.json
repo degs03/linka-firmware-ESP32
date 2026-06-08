@@ -1,24 +1,28 @@
 {
-  "name": "ESP32 with PMS7003",
-  "version": "1.0.0",
-  "description": "Firmware for ESP32 that reads data from PMS7003 sensor and sends it to an API",
+  "name": "ESP32 with PMS7003 and GUVA-S12D",
+  "version": "1.1.0",
+  "description": "Firmware for ESP32 that reads particulate matter (PMS7003) and UV index (GUVA-S12D) and sends measurements to two backends",
   "created": "2025-10-08",
   "hardware": {
     "platform": "ESP32",
-    "sensor": "PMS7003"
+    "sensors": ["PMS7003", "GUVA-S12D"]
   },
   "connectivity": {
     "wifi": true,
-    "api": "https://api.airelib.re/api/v1/measurements"
+    "api": "https://api.airelib.re/api/v1/measurements",
+    "api_local": "configurable via captive portal (optional second backend)"
   },
   "features": [
     "Captive Portal for WiFi Configuration",
     "PM1.0, PM2.5, and PM10 readings",
+    "UV index reading (GUVA-S12D)",
+    "Dual backend reporting (AireLibre + user-owned backend)",
     "API Integration"
   ],
   "pins": {
     "PMS7003_RX": 16,
-    "PMS7003_TX": 17
+    "PMS7003_TX": 17,
+    "GUVA_SIG": 34
   },
   "timing": {
     "warmup_period": "30 seconds",

@@ -14,6 +14,7 @@
 #include <SPIFFS.h>
 #include <Preferences.h>
 #include "PMS.h"
+#include "GUVA.h"
 #include "config.h"
 
 // WiFi configuration
@@ -34,6 +35,9 @@ unsigned long lastReportTime = 0;
 
 // PMS7003 Sensor
 PMS pms;
+
+// GUVA-S12D UV Sensor
+GUVA guva;
 
 // Build marker to detect firmware changes
 #define BUILD_ID __DATE__ " " __TIME__
@@ -57,9 +61,8 @@ void clearWiFiCredentials();
 void loadConfigFromJson();
 void connectToWiFi();
 void startCaptivePortal();
-String createJsonData();
-String createJsonWithFallbackTime();
-void sendDataToAPI(String jsonData);
+String createJsonData(bool includeUV);
+void sendDataToAPI(const char* url, const char* key, String json);
 String getFallbackHtml();
 void printSensorData();
 void checkSPIFFSContent();
@@ -123,6 +126,9 @@ void setup()
     // Initialize the PMS7003 sensor
     pms.begin();
 
+    // Initialize the GUVA-S12D UV sensor
+    guva.begin();
+
     // Start warm-up timer
     warmUpStartTime = millis();
     Serial.println("Sensor warming up for " + String(WARM_UP_PERIOD / 1000) + " seconds...");
@@ -171,14 +177,36 @@ void loop()
         // Request sensor to read data
         if (pms.readData())
         {
+            // Read the UV sensor
+            guva.readMv();
+            guva.getUVIndex();
+
             // Print sensor data
             printSensorData();
 
-            // Create and send JSON to API
-            String jsonData = createJsonData();
-            sendDataToAPI(jsonData);
+            // Build the AireLibre payload (PM only - its schema has no "uv")
+            String airelibreJson = createJsonData(false);
 
-            lastReportTime = currentTime;
+            if (airelibreJson.length() == 0)
+            {
+                // No valid NTP time yet: skip this cycle instead of sending a
+                // fake timestamp. lastReportTime is not advanced, so it retries.
+                Serial.println("No valid time yet, skipping report.");
+            }
+            else
+            {
+                // Send to AireLibre
+                sendDataToAPI(API_URL, API_KEY, airelibreJson);
+
+                // Send to the user-owned backend (PM + uv), if configured
+                if (strlen(API_URL_LOCAL) > 0)
+                {
+                    String localJson = createJsonData(true);
+                    sendDataToAPI(API_URL_LOCAL, API_KEY_LOCAL, localJson);
+                }
+
+                lastReportTime = currentTime;
+            }
         }
         else
         {
@@ -297,10 +325,14 @@ void startCaptivePortal()
 void setupDefaultConfig() {
     DynamicJsonDocument doc(1024);
     doc["api_url"] = "https://api.airelib.re/api/v1/measurements";
-    doc["api_key"] = "your api key here"; // Replace with your actual API key
+    doc["api_key"] = "318c833ae0da4ee6b0389eb8b8402043";
+    // Pre-filled with the user's local backend (PC on the LAN). The API key is
+    // left empty on purpose and must be entered through the captive portal.
+    doc["api_url_local"] = "http://192.168.100.11:8000/api/v1/measurements";
+    doc["api_key_local"] = "";
     doc["latitude"] = -27.3355932;
     doc["longitude"] = -55.872550;
-    doc["description"] = "your location here"; // Replace with your actual description
+    doc["description"] = "Encarnacion-Playa San Jose";
     
     File configFile = SPIFFS.open("/config.json", "w");
     if (!configFile) {
@@ -429,9 +461,16 @@ void handleConfigure()
     // Get config parameters
     String apiUrl = server.arg("api_url");
     String apiKey = server.arg("api_key");
+    String apiUrlLocal = server.arg("api_url_local");
+    String apiKeyLocal = server.arg("api_key_local");
     String latitude = server.arg("latitude");
     String longitude = server.arg("longitude");
     String description = server.arg("description");
+
+    // URLs must not contain whitespace: a stray space or line break (e.g. from
+    // pasting on a phone) would produce a malformed HTTP request line.
+    apiUrl.trim();      apiUrl.replace(" ", "");      apiUrl.replace("\r", "");      apiUrl.replace("\n", "");
+    apiUrlLocal.trim(); apiUrlLocal.replace(" ", ""); apiUrlLocal.replace("\r", ""); apiUrlLocal.replace("\n", "");
 
     if (ssid.length() > 0)
     {
@@ -442,6 +481,8 @@ void handleConfigure()
         Serial.println("Received new configuration:");
         Serial.println("API URL: " + apiUrl);
         Serial.println("API Key: [REDACTED]");
+        Serial.println("Local API URL: " + apiUrlLocal);
+        Serial.println("Local API Key: [REDACTED]");
         Serial.println("Latitude: " + latitude);
         Serial.println("Longitude: " + longitude);
         Serial.println("Description: " + description);
@@ -454,6 +495,8 @@ void handleConfigure()
         DynamicJsonDocument doc(1024);
         doc["api_url"] = apiUrl;
         doc["api_key"] = apiKey;
+        doc["api_url_local"] = apiUrlLocal;
+        doc["api_key_local"] = apiKeyLocal;
         doc["latitude"] = latitude.toFloat();
         doc["longitude"] = longitude.toFloat();
         doc["description"] = description;
@@ -553,7 +596,15 @@ void loadConfigFromJson() {
                 if (doc.containsKey("api_key")) {
                     strlcpy(API_KEY, doc["api_key"] | "318c833ae0da4ee6b0389eb8b8402043", sizeof(API_KEY));
                 }
-                
+
+                if (doc.containsKey("api_url_local")) {
+                    strlcpy(API_URL_LOCAL, doc["api_url_local"] | "", sizeof(API_URL_LOCAL));
+                }
+
+                if (doc.containsKey("api_key_local")) {
+                    strlcpy(API_KEY_LOCAL, doc["api_key_local"] | "", sizeof(API_KEY_LOCAL));
+                }
+
                 if (doc.containsKey("latitude")) {
                     LATITUDE = doc["latitude"] | -27.3355932;
                 }
@@ -598,6 +649,8 @@ void handleGetConfig() {
         // Use current global values
         doc["api_url"] = API_URL;
         doc["api_key"] = API_KEY;
+        doc["api_url_local"] = API_URL_LOCAL;
+        doc["api_key_local"] = API_KEY_LOCAL;
         doc["latitude"] = LATITUDE;
         doc["longitude"] = LONGITUDE;
         doc["description"] = DESCRIPTION;
@@ -633,24 +686,25 @@ void handleHealth() {
 /**
  * Create JSON data for API
  */
-String createJsonData()
+String createJsonData(bool includeUV)
 {
     // Load current config values
     loadConfigFromJson();
-    
-    // Get current time
+
+    // Get current time. If NTP time is not available, skip this measurement
+    // instead of sending a stale, hardcoded timestamp.
     struct tm timeinfo;
     if (!getLocalTime(&timeinfo))
     {
         Serial.println("Failed to obtain time");
-        // Use fallback time format
-        return createJsonWithFallbackTime();
+        return "";
     }
 
     char timestamp[30];
     strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S.000Z", &timeinfo);
 
-    // Create JSON data - only include PMS7003 sensor data
+    // Create JSON data. PM values are always included; "uv" is added only for
+    // the user-owned backend (AireLibre's schema has no "uv" field).
     String json = "[{";
     json += "\"sensor\": \"" + String(SENSOR_NAME) + "\", ";
     json += "\"source\": \"" + String(SOURCE_NAME) + "\", ";
@@ -658,32 +712,13 @@ String createJsonData()
     json += "\"pm1dot0\": " + String(pms.getPM1()) + ", ";
     json += "\"pm2dot5\": " + String(pms.getPM2_5()) + ", ";
     json += "\"pm10\": " + String(pms.getPM10()) + ", ";
-    json += "\"longitude\": " + String(LONGITUDE) + ", ";
-    json += "\"latitude\": " + String(LATITUDE) + ", ";
+    if (includeUV)
+    {
+        json += "\"uv\": " + String(guva.getLastUVIndex(), 2) + ", ";
+    }
+    json += "\"longitude\": " + String(LONGITUDE, 6) + ", ";
+    json += "\"latitude\": " + String(LATITUDE, 6) + ", ";
     json += "\"recorded\": \"" + String(timestamp) + "\" ";
-    json += "}]";
-
-    return json;
-}
-
-/**
- * Create JSON with a fallback timestamp
- */
-String createJsonWithFallbackTime()
-{
-    // Load current config values
-    loadConfigFromJson();
-    
-    String json = "[{";
-    json += "\"sensor\": \"" + String(SENSOR_NAME) + "\", ";
-    json += "\"source\": \"" + String(SOURCE_NAME) + "\", ";
-    json += "\"description\": \"" + String(DESCRIPTION) + "\", ";
-    json += "\"pm1dot0\": " + String(pms.getPM1()) + ", ";
-    json += "\"pm2dot5\": " + String(pms.getPM2_5()) + ", ";
-    json += "\"pm10\": " + String(pms.getPM10()) + ", ";
-    json += "\"longitude\": " + String(LONGITUDE) + ", ";
-    json += "\"latitude\": " + String(LATITUDE) + ", ";
-    json += "\"recorded\": \"2025-10-09T02:17:54.189Z\" ";
     json += "}]";
 
     return json;
@@ -692,20 +727,20 @@ String createJsonWithFallbackTime()
 /**
  * Send data to API
  */
-void sendDataToAPI(String jsonData)
+void sendDataToAPI(const char* url, const char* key, String json)
 {
-    Serial.println("Sending data to API...");
-    Serial.println(jsonData);
+    Serial.println("Sending data to API: " + String(url));
+    Serial.println(json);
 
     HTTPClient http;
-    http.begin(API_URL);
+    http.begin(url);
     http.addHeader("Content-Type", "application/json");
-    
-    http.addHeader("X-API-Key", String(API_KEY));
-    
-    // http.addHeader("Authorization", "Bearer " + String(API_KEY));
 
-    int httpResponseCode = http.POST(jsonData);
+    http.addHeader("X-API-Key", String(key));
+
+    // http.addHeader("Authorization", "Bearer " + String(key));
+
+    int httpResponseCode = http.POST(json);
 
     if (httpResponseCode == 200)
     {
@@ -716,9 +751,9 @@ void sendDataToAPI(String jsonData)
         Serial.println("Error sending data. Response code: " + String(httpResponseCode));
         String response = http.getString();
         Serial.println("Response: " + response);
-        
-        // Show URL and API Key for diagnostics
-        Serial.println("API URL: " + String(API_URL));
+
+        // Show URL for diagnostics
+        Serial.println("API URL: " + String(url));
         Serial.println("API Key used: [REDACTED]");
     }
 
@@ -755,10 +790,14 @@ String getFallbackHtml()
     html += "<input type='text' id='api_url' name='api_url' value='" + String(API_URL) + "'>";
     html += "<label for='api_key'>API Key:</label>";
     html += "<input type='password' id='api_key' name='api_key' value='" + String(API_KEY) + "'>";
+    html += "<label for='api_url_local'>Local Backend - API URL:</label>";
+    html += "<input type='text' id='api_url_local' name='api_url_local' value='" + String(API_URL_LOCAL) + "'>";
+    html += "<label for='api_key_local'>Local Backend - API Key:</label>";
+    html += "<input type='password' id='api_key_local' name='api_key_local' value='" + String(API_KEY_LOCAL) + "'>";
     html += "<label for='latitude'>Latitude:</label>";
-    html += "<input type='text' id='latitude' name='latitude' value='" + String(LATITUDE) + "'>";
+    html += "<input type='text' id='latitude' name='latitude' value='" + String(LATITUDE, 6) + "'>";
     html += "<label for='longitude'>Longitude:</label>";
-    html += "<input type='text' id='longitude' name='longitude' value='" + String(LONGITUDE) + "'>";
+    html += "<input type='text' id='longitude' name='longitude' value='" + String(LONGITUDE, 6) + "'>";
     html += "<label for='description'>Description:</label>";
     html += "<input type='text' id='description' name='description' value='" + String(DESCRIPTION) + "'>";
     html += "<button type='submit'>Save Configuration</button>";
@@ -776,6 +815,7 @@ void printSensorData()
     Serial.println("PM1.0: " + String(pms.getPM1()) + " μg/m³");
     Serial.println("PM2.5: " + String(pms.getPM2_5()) + " μg/m³");
     Serial.println("PM10: " + String(pms.getPM10()) + " μg/m³");
+    Serial.println("UV: " + String(guva.getLastUVIndex(), 2) + " (" + String(guva.getLastMv(), 0) + " mV)");
 }
 
 /**

@@ -153,6 +153,29 @@
               >Show</span
             >
           </div>
+
+          <div class="form-group">
+            <label for="api_url_local">Local Backend - API URL:</label>
+            <input
+              type="text"
+              id="api_url_local"
+              name="api_url_local"
+              placeholder="Optional - leave empty to disable"
+            />
+          </div>
+
+          <div class="form-group">
+            <label for="api_key_local">Local Backend - API Key:</label>
+            <input
+              type="password"
+              id="api_key_local"
+              name="api_key_local"
+              placeholder="Optional"
+            />
+            <span class="toggle-password" onclick="togglePassword('api_key_local')"
+              >Show</span
+            >
+          </div>
         </div>
 
         <div class="section">
@@ -195,8 +218,8 @@
       </form>
 
       <div class="footer">
-        <p>LINKA ESP32 with PMS7003 Air Quality Sensor</p>
-        <p>Firmware v1.0.0</p>
+        <p>LINKA ESP32 with PMS7003 + GUVA-S12D Sensors</p>
+        <p>Firmware v1.1.0</p>
       </div>
     </div>
 
@@ -243,6 +266,14 @@
               document.getElementById("api_key").value = data.api_key;
             } else {
               document.getElementById("api_key").placeholder = "Enter API Key";
+            }
+
+            // Local backend (optional)
+            if (data.api_url_local) {
+              document.getElementById("api_url_local").value = data.api_url_local;
+            }
+            if (data.api_key_local) {
+              document.getElementById("api_key_local").value = data.api_key_local;
             }
 
             // Location settings
